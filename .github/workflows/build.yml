@@ -1,7 +1,7 @@
 name: Build APK
 
 on:
-  workflow_dispatch:   # GitHub-er "Run workflow" button diye manually chalano jay
+  workflow_dispatch:
   push:
     branches: [ master, main ]
 
@@ -12,12 +12,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Purano project, tai JDK 11 diye shuru. Error ashle 17 try korbe.
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '11'
+
+      # Missing library fix: Gradle-ke extra repository (JitPack, Aliyun mirror) shikhiye dey.
+      # Project-er build.gradle/settings.gradle edit korar dorkar hoy na.
+      - name: Add extra Maven repositories
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/extra-repos.gradle << 'EOF'
+          gradle.ext.skipProjectRepos = false
+
+          def addRepos = { handler ->
+              handler.google()
+              handler.mavenCentral()
+              handler.maven { url = 'https://jitpack.io' }
+              handler.maven { url = 'https://maven.aliyun.com/repository/public' }
+              handler.maven { url = 'https://maven.aliyun.com/repository/jcenter' }
+              handler.maven { url = 'https://maven.aliyun.com/repository/google' }
+          }
+
+          gradle.settingsEvaluated { settings ->
+              try {
+                  def drm = settings.dependencyResolutionManagement
+                  addRepos(drm.repositories)
+                  if (drm.repositoriesMode.get() == org.gradle.api.initialization.resolve.RepositoriesMode.FAIL_ON_PROJECT_REPOS) {
+                      gradle.ext.skipProjectRepos = true
+                  }
+              } catch (Throwable t) {
+                  println 'extra-repos: no dependencyResolutionManagement (' + t.message + ')'
+              }
+          }
+
+          gradle.allprojects { p ->
+              p.buildscript.repositories { addRepos(delegate) }
+              if (!gradle.ext.skipProjectRepos) {
+                  p.repositories { addRepos(delegate) }
+              }
+          }
+          EOF
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -31,3 +67,4 @@ jobs:
           name: app-cloner-apk
           path: '**/build/outputs/apk/**/*.apk'
           if-no-files-found: error
+          
